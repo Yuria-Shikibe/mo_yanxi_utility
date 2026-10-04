@@ -15,6 +15,8 @@ template <typename T>
 constexpr bool no_delete_on_drop = std::is_same_v<T, no_deletion_on_ref_count_to_zero>;
 
 export
+// Atomic counters protect distinct handles, not concurrent access to one handle
+// or to the pointee's data. Publishing a handle needs external synchronization.
 template <typename T, typename D = std::default_delete<T>>
 struct referenced_ptr{
 	template <typename Ty, typename Dy>
@@ -67,7 +69,8 @@ public:
 				 std::has_virtual_destructor_v<std::remove_cvref_t<T>>;
 		t.ref_incr();
 	}
-	explicit(false) referenced_ptr(const referenced_ptr<Ty>& other) : referenced_ptr{other.get()} {
+	explicit(false) referenced_ptr(const referenced_ptr<Ty>& other) : object{other.get()} {
+		if(object) incr_existing();
 	}
 
 	template <typename Ty>
@@ -85,11 +88,40 @@ private:
 		std::invoke(deleter, t);
 	}
 
-	void decr() noexcept;
+	void decr(pointer target) noexcept;
 
 	void incr() noexcept;
+	void incr_existing() noexcept;
+
+	struct existing_reference_t{};
+
+	referenced_ptr(pointer ptr, existing_reference_t) noexcept : object{ptr}{
+		if(object) incr_existing();
+	}
+
+    // Adopt only the reference obtained by try_acquire; raw-pointer constructors
+    // retain their existing semantics (including newly created zero-count objects).
+    struct acquired_reference_t {};
+    referenced_ptr(pointer ptr, acquired_reference_t) noexcept : object{ptr} {}
 
 public:
+    // Caller MUST protect storage with a hazard pointer (or equivalent) through
+    // this call. Never resurrect a zero-count object whose retirement has begun.
+    [[nodiscard]] static referenced_ptr try_acquire(pointer ptr) noexcept
+        requires requires(T& value) { { value.ref_try_incr() } -> std::same_as<bool>; }
+    {
+        return ptr && ptr->ref_try_incr() ? referenced_ptr{ptr, acquired_reference_t{}} : referenced_ptr{};
+    }
+
+    [[nodiscard]] std::size_t use_count() const noexcept{
+	    return object ? object->ref_count() : 0;
+    }
+
+    void swap(referenced_ptr& other) noexcept(std::is_nothrow_swappable_v<D>) {
+        std::ranges::swap(object, other.object);
+        std::ranges::swap(deleter, other.deleter);
+    }
+
 	template <typename U, typename DU>
 	friend constexpr bool operator==(const referenced_ptr& lhs, const referenced_ptr<U, DU>& rhs) noexcept {
 		return lhs.get() == rhs.get();
@@ -115,31 +147,25 @@ public:
 	}
 
 	constexpr void reset(T* ptr) noexcept{
-		if(object){
-			decr();
-		}
-
-		object = ptr;
-		if(object) incr();
+		if(object == ptr) return;
+		auto* old = std::exchange(object, ptr);
+		if(object) this->incr();
+		if(old) this->decr(old);
 	}
 
 	constexpr void reset(std::nullptr_t = nullptr) noexcept{
-		if(object){
-			decr();
-		}
-
-		object = nullptr;
+		if(auto* old = std::exchange(object, nullptr)) decr(old);
 	}
 
 	constexpr ~referenced_ptr() noexcept{
 		if(object){
-			decr();
+			this->decr(object);
 		}
 	}
 
 	constexpr referenced_ptr(const referenced_ptr& other) noexcept
 		: object{other.object}{
-		if(object) incr();
+		if(object) incr_existing();
 	}
 
 	constexpr referenced_ptr(referenced_ptr&& other) noexcept
@@ -150,14 +176,17 @@ public:
 		if(this == &other) return *this;
 		if(this->object == other.object) return *this;
 
-		this->reset(other.object);
+		auto* old = std::exchange(object, other.object);
+		if(object) incr_existing();
+		if(old) this->decr(old);
 
 		return *this;
 	}
 
 	constexpr referenced_ptr& operator=(referenced_ptr&& other) noexcept{
 		if(this == &other) return *this;
-		this->reset(other.object);
+		auto* incoming = std::exchange(other.object, nullptr);
+		if(auto* old = std::exchange(object, incoming)) this->decr(old);
 
 		return *this;
 	}
@@ -170,7 +199,8 @@ public:
 	explicit(false) operator referenced_ptr<const T, D>() const noexcept requires (!std::is_const_v<T> && requires(const T& t){
 		t.ref_incr();
 	}){
-		return referenced_ptr<const T, D>{object};
+		using result_type = referenced_ptr<const T, D>;
+		return result_type{object, typename result_type::existing_reference_t{}};
 	}
 
 	template <typename Ty>
@@ -179,7 +209,8 @@ public:
 		requires std::has_virtual_destructor_v<std::remove_cvref_t<Ty>>;
 		t.ref_incr();
 	}{
-		return referenced_ptr<Ty, D>{static_cast<Ty*>(object)};
+		using result_type = referenced_ptr<Ty, D>;
+		return result_type{static_cast<Ty*>(object), typename result_type::existing_reference_t{}};
 	}
 
 
@@ -191,6 +222,11 @@ private:
 
 template <typename T, typename... Args>
 referenced_ptr(std::in_place_type_t<T>, Args&&...) -> referenced_ptr<T>;
+
+export template<class T, class... Args>
+[[nodiscard]] referenced_ptr<T> make_referenced(Args&&... args) {
+    return referenced_ptr<T>{std::in_place, std::forward<Args>(args)...};
+}
 
 export
 template <typename T, typename D>
@@ -284,10 +320,11 @@ protected:
 
 export
 /**
- * @warning Must test with external lifetime manage
- * does not propagate reference count on copy/move
- *
- * the copy/move construct is used for insert to map init with protection only!!
+ * External storage protection must span raw-pointer lookup and ref_incr().
+ * Zero can be referenced again until check_droppable_and_retire() succeeds.
+ * Retirement excludes new references, but cannot protect an already freed pointer.
+ * Copy/move propagates the count for externally managed, unpublished objects
+ * (e.g. inserting a pre-protected map entry); exclude all concurrent count access.
  */
 struct referenced_object_atomic_lazy{
 
@@ -308,6 +345,7 @@ public:
 	}
 
 	referenced_object_atomic_lazy& operator=(referenced_object_atomic_lazy&& other) noexcept{
+		if(this == &other) return *this;
 		reference_count_.store(other.reference_count_.exchange(0, std::memory_order::acq_rel), std::memory_order_release);
 		return *this;
 	}
@@ -319,8 +357,12 @@ protected:
 	}
 
 	bool check_droppable_and_retire() noexcept{
+		// Most entries are still referenced. Avoid a failed RMW for those entries.
+		if(reference_count_.load(std::memory_order_relaxed) != 0) return false;
 		std::size_t expected_ = 0;
-		return reference_count_.compare_exchange_strong(expected_, std::dynamic_extent, std::memory_order_release, std::memory_order_relaxed);
+		// Read the zero written by the final release (and its release sequence).
+		// This acquires all prior holders' writes before external destruction.
+		return reference_count_.compare_exchange_strong(expected_, std::dynamic_extent, std::memory_order_acquire, std::memory_order_relaxed);
 	}
 
 	[[nodiscard]] bool droppable() const noexcept{
@@ -332,11 +374,10 @@ protected:
 	 */
 	bool ref_incr() noexcept{
 		auto cur = reference_count_.load(std::memory_order_relaxed);
-		if(cur == std::dynamic_extent){
-			return false;
-		}
-
 		while(true){
+			// Failed CAS updates cur, including when retirement won the race.
+			if(cur == std::dynamic_extent) return false;
+			assert(cur < std::dynamic_extent - 1 && "Reference count overflow!");
 			if(reference_count_.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed, std::memory_order_relaxed)){
 				return true;
 			}
@@ -349,10 +390,21 @@ protected:
 	 */
 	bool ref_decr() noexcept{
 		auto last = reference_count_.fetch_sub(1, std::memory_order_release);
-		assert(last != 0);
-		return last == 1;
+		assert(last != 0 && last != std::dynamic_extent);
+		if(last == 1){
+			// Also support callers that use this result for immediate destruction.
+			std::atomic_thread_fence(std::memory_order_acquire);
+			return true;
+		}
+		return false;
 	}
 
+private:
+	void ref_incr_existing() noexcept{
+		// The source handle keeps the count nonzero: retirement cannot succeed.
+		const auto last = reference_count_.fetch_add(1, std::memory_order_relaxed);
+		assert(last > 0 && last < std::dynamic_extent - 1);
+	}
 
 	template <typename T, typename D>
 	friend struct referenced_ptr;
@@ -360,9 +412,11 @@ protected:
 
 
 export
+// Copy/move of the counter requires external exclusion and does not publish the
+// pointee. Ordinary increments require an existing owner or protected storage.
 struct referenced_object_atomic {
 private:
-	std::atomic<std::size_t> reference_count_{0};
+	mutable std::atomic<std::size_t> reference_count_{0};
 
 public:
 	[[nodiscard]] referenced_object_atomic() = default;
@@ -388,7 +442,7 @@ public:
 
 protected:
 	[[nodiscard]] std::size_t ref_count() const noexcept {
-		return reference_count_.load(std::memory_order_relaxed);
+		return reference_count_.load(std::memory_order_acquire);
 	}
 
 	[[nodiscard]] bool droppable() const noexcept {
@@ -398,19 +452,32 @@ protected:
 	/**
 	 * @brief take reference (unconditional)
 	 */
-	void ref_incr() noexcept {
+	void ref_incr() const noexcept {
 		reference_count_.fetch_add(1, std::memory_order_relaxed);
 	}
+
+    // Storage protection is external. Zero is terminal for this conditional
+    // acquisition; ordinary ref_incr still initializes newly allocated objects.
+    bool ref_try_incr() const noexcept {
+        auto count = reference_count_.load(std::memory_order_relaxed);
+        while (count != 0) {
+            assert(count != std::numeric_limits<std::size_t>::max());
+            if (reference_count_.compare_exchange_weak(count, count + 1, std::memory_order_acquire, std::memory_order_relaxed)) return true;
+        }
+        return false;
+    }
 
 	/**
 	 * @brief drop reference
 	 * @return true if should be destructed
 	 */
-	bool ref_decr() noexcept {
+	bool ref_decr() const noexcept {
 		std::size_t last = reference_count_.fetch_sub(1, std::memory_order_release);
 		assert(last != 0 && "Reference count underflow!");
 
 		if (last == 1) {
+			// The RMW reads the release sequence of earlier holders. Acquire only
+			// on the destruction path makes their prior accesses happen-before it.
 			std::atomic_thread_fence(std::memory_order_acquire);
 			return true;
 		}
@@ -419,6 +486,18 @@ protected:
 
 	template <typename T, typename D>
 	friend struct referenced_ptr;
+};
+
+// Value copies start unreferenced; assigning payload never changes its owners.
+// This base is not an owning interface: always retain the concrete object type.
+export struct referenced_value_atomic : referenced_object_atomic {
+    referenced_value_atomic() = default;
+    referenced_value_atomic(const referenced_value_atomic&) noexcept : referenced_object_atomic{} {}
+    referenced_value_atomic(referenced_value_atomic&&) noexcept : referenced_object_atomic{} {}
+    referenced_value_atomic& operator=(const referenced_value_atomic&) noexcept { return *this; }
+    referenced_value_atomic& operator=(referenced_value_atomic&&) noexcept { return *this; }
+protected:
+    ~referenced_value_atomic() = default;
 };
 
 export
@@ -488,14 +567,27 @@ protected:
 };
 
 template <typename T, typename D>
-void referenced_ptr<T, D>::decr() noexcept{
+void referenced_ptr<T, D>::decr(pointer target) noexcept{
 	if constexpr(!no_delete_on_drop<D>){
-		if(object->ref_decr()){
-			this->delete_elem(object);
+		if(target->ref_decr()){
+            // A default-owned object may replace immediate deletion with hazard
+            // retirement. Explicit custom deleters retain their own semantics.
+            if constexpr (std::same_as<D, std::default_delete<T>> && requires { target->ref_retire(); })
+                target->ref_retire();
+            else this->delete_elem(target);
 		}
 	} else{
-		assert(object->ref_count() > 0);
-		object->ref_decr();
+		assert(target->ref_count() > 0);
+		target->ref_decr();
+	}
+}
+
+template <typename T, typename D>
+void referenced_ptr<T, D>::incr_existing() noexcept{
+	if constexpr(requires(T& value){ value.ref_incr_existing(); }){
+		object->ref_incr_existing();
+	}else{
+		incr();
 	}
 }
 
