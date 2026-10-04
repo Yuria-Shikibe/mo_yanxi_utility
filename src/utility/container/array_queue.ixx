@@ -65,6 +65,7 @@ export namespace mo_yanxi {
             requires (std::is_copy_assignable_v<T>)
         {
 #if MO_YANXI_UTILITY_ENABLE_CHECK
+        	//TODO replace with contract
             if (full()) {
                 throw std::overflow_error("Queue is full");
             }

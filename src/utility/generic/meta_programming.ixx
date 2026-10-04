@@ -1,7 +1,7 @@
 export module mo_yanxi.meta_programming;
 
-export import mo_yanxi.tuple_manipulate;
 import std;
+export import mo_yanxi.tuple_manipulate;
 
 namespace mo_yanxi{
 
