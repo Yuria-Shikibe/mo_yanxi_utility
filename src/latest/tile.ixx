@@ -660,7 +660,7 @@ export namespace mo_yanxi::dim2{
 		/*constexpr*/
 		tile(const tile& other)
 			: tile{other.width(), other.height()}{
-			this->copy(other.data(), this->extent());
+			this->copy(other.data(), this->size());
 		}
 
 		/*constexpr*/
@@ -674,7 +674,7 @@ export namespace mo_yanxi::dim2{
 				this->operator=(tile{other.width(), other.height()});
 			}
 
-			this->copy(other.data(), this->extent());
+			this->copy(other.data(), this->size());
 
 			return *this;
 		}

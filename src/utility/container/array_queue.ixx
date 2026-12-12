@@ -1,9 +1,12 @@
-﻿export module mo_yanxi.ext.array_queue;
+module;
+#include <cassert>
+
+export module mo_yanxi.ext.array_queue;
 
 import std;
 
-export namespace mo_yanxi {
-    template <typename T, std::size_t capacity>
+namespace mo_yanxi {
+    export template <typename T, std::size_t capacity>
         requires (std::is_default_constructible_v<T>)
     class array_queue {
     public:
@@ -64,12 +67,7 @@ export namespace mo_yanxi {
         constexpr void push_back(const T& item) noexcept(std::is_nothrow_copy_assignable_v<T>)
             requires (std::is_copy_assignable_v<T>)
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-        	//TODO replace with contract
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             data[backIndex] = item;
             backIndex = (backIndex + 1) % capacity;
             ++count;
@@ -78,11 +76,7 @@ export namespace mo_yanxi {
         constexpr void push_back(T&& item) noexcept(std::is_nothrow_move_assignable_v<T>)
             requires (std::is_move_assignable_v<T>)
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             data[backIndex] = std::move(item);
             backIndex = (backIndex + 1) % capacity;
             ++count;
@@ -90,13 +84,9 @@ export namespace mo_yanxi {
 
         template <typename... Args>
             requires (std::constructible_from<T, Args...>)
-        constexpr T& emplace_back(Args&&... args) noexcept(noexcept(T{ std::forward<Args>(args)... }))
+        constexpr T& emplace_back(Args&&... args) noexcept(noexcept(std::declval<T&>() = T{ std::forward<Args>(args)... }))
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             T& rst = (data[backIndex] = T{ std::forward<Args>(args)... });
             backIndex = (backIndex + 1) % capacity;
             ++count;
@@ -106,11 +96,7 @@ export namespace mo_yanxi {
         constexpr void push_front(const T& item) noexcept(std::is_nothrow_copy_assignable_v<T>)
             requires (std::is_copy_assignable_v<T>)
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             frontIndex = (frontIndex == 0) ? capacity - 1 : frontIndex - 1;
             data[frontIndex] = item;
             ++count;
@@ -119,11 +105,7 @@ export namespace mo_yanxi {
         constexpr void push_front(T&& item) noexcept(std::is_nothrow_move_assignable_v<T>)
             requires (std::is_move_assignable_v<T>)
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             frontIndex = (frontIndex == 0) ? capacity - 1 : frontIndex - 1;
             data[frontIndex] = std::move(item);
             ++count;
@@ -131,13 +113,9 @@ export namespace mo_yanxi {
 
         template <typename... Args>
             requires (std::constructible_from<T, Args...>)
-        constexpr T& emplace_front(Args&&... args) noexcept(noexcept(T{ std::forward<Args>(args)... }))
+        constexpr T& emplace_front(Args&&... args) noexcept(noexcept(std::declval<T&>() = T{ std::forward<Args>(args)... }))
         {
-#if MO_YANXI_UTILITY_ENABLE_CHECK
-            if (full()) {
-                throw std::overflow_error("Queue is full");
-            }
-#endif
+            assert(!full());
             frontIndex = (frontIndex == 0) ? capacity - 1 : frontIndex - 1;
             T& rst = (data[frontIndex] = T{ std::forward<Args>(args)... });
             ++count;
@@ -175,7 +153,7 @@ export namespace mo_yanxi {
         }
 
         template <typename... Args>
-        constexpr decltype(auto) emplace_back_and_replace(Args&&... args) noexcept(noexcept(T{ std::forward<Args>(args)... })) {
+        constexpr decltype(auto) emplace_back_and_replace(Args&&... args) noexcept(noexcept(std::declval<T&>() = T{ std::forward<Args>(args)... })) {
             if (full()) {
                 pop_front();
             }

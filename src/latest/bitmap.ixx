@@ -16,6 +16,7 @@ struct alignas(sizeof(std::uint32_t)) color_bits{
 	bit_type b;
 	bit_type a;
 
+	//TODO bitcast back to color_bits to make it constexpr
 	color_bits& operator=(const std::uint32_t val) noexcept{
 		std::memcpy(this, &val, sizeof(std::uint32_t));
 		return *this;
