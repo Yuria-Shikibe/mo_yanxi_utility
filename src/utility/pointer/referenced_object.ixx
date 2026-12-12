@@ -264,7 +264,7 @@ export
 struct referenced_object{
 
 private:
-	std::size_t reference_count_{};
+	mutable std::size_t reference_count_{};
 
 public:
 	[[nodiscard]] constexpr referenced_object() = default;
@@ -299,7 +299,7 @@ protected:
 	/**
 	 * @brief take reference
 	 */
-	constexpr void ref_incr() noexcept{
+	constexpr void ref_incr() const noexcept{
 		++reference_count_;
 	}
 
@@ -307,7 +307,7 @@ protected:
 	 * @brief drop referebce
 	 * @return true if should be destructed
 	 */
-	constexpr bool ref_decr() noexcept{
+	constexpr bool ref_decr() const noexcept{
 		assert(reference_count_ != 0);
 		--reference_count_;
 		return reference_count_ == 0;
@@ -501,7 +501,7 @@ protected:
 };
 
 export
-struct referenced_object_persistable{
+struct [[deprecated]] referenced_object_persistable{
 
 private:
 	mutable std::size_t reference_count_{};
