@@ -55,7 +55,7 @@ namespace mo_yanxi::math{
 		// static constexpr value_type Bound = std::numbers::pi_v<value_type>;
 
 		static constexpr value_type half_cycles = std::numbers::pi_v<value_type>;
-		static constexpr value_type cycles = half_cycles * 2.;
+		static constexpr value_type cycles = half_cycles * value_type{2};
 		// static constexpr float HALF_VAL = Bound;
 
 
@@ -66,17 +66,7 @@ namespace mo_yanxi::math{
 		 * @return Angle in [-pi, pi) radians
 		 */
 		CONST_FN MATH_ATTR constexpr static value_type getAngleInPi2(value_type rad) noexcept{
-			if consteval{
-				while(rad >= half_cycles){
-					rad -= cycles;
-				}
-				while(rad < -half_cycles){
-					rad += cycles;
-				}
-				return rad;
-			}else{
-				return std::remainder(rad, cycles);
-			}
+			return angles::uniform_rad<value_type>(rad);
 		}
 
 		FORCE_INLINE constexpr void clampInternal() noexcept{
@@ -238,7 +228,11 @@ namespace mo_yanxi::math{
 
 		template <std::floating_point Ty>
 		ANGLE_PURE FORCE_INLINE constexpr explicit(false) operator uniformed_angle<Ty>() const noexcept{
-			return uniformed_angle{tags::unchecked, ang_};
+			if constexpr(std::same_as<Ty, value_type>){
+				return *this;
+			} else{
+				return uniformed_angle<Ty>{static_cast<Ty>(ang_)};
+			}
 		}
 
 		ANGLE_PURE MATH_ATTR constexpr value_type radians() const noexcept{
@@ -267,7 +261,7 @@ namespace mo_yanxi::math{
 			const uniformed_angle target
 		) const  noexcept{
 			const auto dst = target.ang_ - ang_;
-			return math::copysign(1, dst >= half_cycles ? -1 : dst < half_cycles ? 1 : dst);
+			return math::copysign(value_type{1}, dst >= half_cycles ? value_type{-1} : dst < half_cycles ? value_type{1} : dst);
 		}
 
 		[[nodiscard]] PURE_FN FORCE_INLINE constexpr value_type rotate_toward_nearest_direction(
@@ -275,7 +269,8 @@ namespace mo_yanxi::math{
 			value_type scl
 		) const noexcept{
 			const auto dst = target.ang_ - ang_;
-			return math::copysign(scl, dst >= half_cycles ? -1 : dst < half_cycles ? 1 : dst);
+			//TODO redundant copy sign: duplicated bool check
+			return math::copysign(scl, dst >= half_cycles ? value_type{-1} : dst < half_cycles ? value_type{1} : dst);
 		}
 
 		FORCE_INLINE constexpr void rotate_toward_nearest(

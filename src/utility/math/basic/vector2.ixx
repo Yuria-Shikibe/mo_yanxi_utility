@@ -493,7 +493,7 @@ namespace mo_yanxi::math{
 			return math::isinf(x) && math::isinf(y);
 		}
 
-		[[nodiscard]] PURE_FN FORCE_INLINE constexpr float length() const noexcept {
+		[[nodiscard]] PURE_FN FORCE_INLINE constexpr floating_point_t length() const noexcept {
 			return math::dst(x, y);
 		}
 
@@ -505,7 +505,7 @@ namespace mo_yanxi::math{
 		 * @brief
 		 * @return angle in [-180 deg, 180 deg]
 		 */
-		[[nodiscard]] PURE_FN FORCE_INLINE constexpr float angle_deg() const noexcept {
+		[[nodiscard]] PURE_FN FORCE_INLINE constexpr floating_point_t angle_deg() const noexcept {
 			return angle_rad() * math::rad_to_deg_v<floating_point_t>;
 		}
 
@@ -631,13 +631,13 @@ namespace mo_yanxi::math{
 		}
 
 		FORCE_INLINE constexpr vector2& project(const_pass_t tgt) noexcept{
-			float scl = this->dot(tgt);
+			const auto scl = this->dot(tgt);
 
 			return this->set(tgt).mul(scl / tgt.length2());
 		}
 
 		FORCE_INLINE constexpr vector2& project_scaled(const_pass_t tgt) noexcept {
-			const float scl = this->dot(tgt);
+			const auto scl = this->dot(tgt);
 
 			return this->set(tgt.x * scl, tgt.y * scl);
 		}
@@ -753,7 +753,7 @@ namespace mo_yanxi::math{
 		}
 
 		FORCE_INLINE constexpr vector2& limit_max_length2(const T limit2) noexcept {
-			const float len2 = length2();
+			const auto len2 = length2();
 			if (len2 == 0) [[unlikely]] return *this;
 
 			if (len2 > limit2) {
@@ -768,11 +768,11 @@ namespace mo_yanxi::math{
 		}
 
 		FORCE_INLINE constexpr vector2& limit_min_length2(const T limit2) noexcept {
-			const float len2 = length2();
+			const auto len2 = length2();
 			if (len2 == 0) [[unlikely]] return *this;
 
 			if (len2 < limit2) {
-				return this->scl(math::sqrt(static_cast<float>(limit2) / static_cast<float>(len2)));
+				return this->scl(math::sqrt(static_cast<floating_point_t>(limit2) / static_cast<floating_point_t>(len2)));
 			}
 
 			return *this;
@@ -784,10 +784,10 @@ namespace mo_yanxi::math{
 
 
 		FORCE_INLINE constexpr vector2& limit_length2(const T min, const T max) noexcept {
-			if (const float len2 = length2(); len2 < min) {
-				return this->scl(math::sqrt(static_cast<float>(min) / static_cast<float>(len2)));
+			if (const auto len2 = length2(); len2 < min) {
+				return this->scl(math::sqrt(static_cast<floating_point_t>(min) / static_cast<floating_point_t>(len2)));
 			}else if(len2 > max){
-				return this->scl(math::sqrt(static_cast<float>(max) / static_cast<float>(len2)));
+				return this->scl(math::sqrt(static_cast<floating_point_t>(max) / static_cast<floating_point_t>(len2)));
 			}
 
 			return *this;
@@ -837,8 +837,8 @@ namespace mo_yanxi::math{
 		}
 
 		FORCE_INLINE constexpr vector2& set_length2(const T len2) noexcept {
-			const float oldLen2 = length2();
-			return oldLen2 == 0 || oldLen2 == len2 ? *this : this->scl(math::sqrt(len2 / oldLen2));  // NOLINT(clang-diagnostic-float-equal)
+			const auto oldLen2 = length2();
+			return oldLen2 == 0 || oldLen2 == len2 ? *this : this->scl(math::sqrt(static_cast<floating_point_t>(len2) / static_cast<floating_point_t>(oldLen2)));  // NOLINT(clang-diagnostic-float-equal)
 		}
 
 

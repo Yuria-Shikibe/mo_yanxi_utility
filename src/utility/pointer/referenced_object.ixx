@@ -5,6 +5,7 @@ module;
 
 export module mo_yanxi.referenced_ptr;
 
+export import mo_yanxi.thread_affinity;
 import std;
 
 namespace mo_yanxi{
@@ -265,6 +266,9 @@ struct referenced_object{
 
 private:
 	mutable std::size_t reference_count_{};
+#ifndef NDEBUG
+	mutable std::thread::id owner_thread_{};
+#endif
 
 public:
 	[[nodiscard]] constexpr referenced_object() = default;
@@ -277,13 +281,27 @@ public:
 	}
 
 	constexpr referenced_object(referenced_object&& other) noexcept
-		: reference_count_{std::exchange(other.reference_count_, {})}{
+		: reference_count_{std::exchange(other.reference_count_, {})}
+#ifndef NDEBUG
+		, owner_thread_{std::exchange(other.owner_thread_, {})}
+#endif
+	{
 	}
 
 	constexpr referenced_object& operator=(referenced_object&& other) noexcept{
 		if(this == &other) return *this;
 		reference_count_ = std::exchange(other.reference_count_, {});
+#ifndef NDEBUG
+		owner_thread_ = std::exchange(other.owner_thread_, {});
+#endif
 		return *this;
+	}
+
+	void transfer_owner_thread() const noexcept{
+#ifndef NDEBUG
+		assert(reference_count_ <= 1 && "Cannot transfer thread ownership while shared!");
+		owner_thread_ = std::this_thread::get_id();
+#endif
 	}
 
 protected:
@@ -300,6 +318,16 @@ protected:
 	 * @brief take reference
 	 */
 	constexpr void ref_incr() const noexcept{
+#ifndef NDEBUG
+		if !consteval {
+			const auto current = std::this_thread::get_id();
+			if(reference_count_ == 0){
+				owner_thread_ = current;
+			}else{
+				assert(owner_thread_ == current && "Single-threaded referenced_object accessed from another thread!");
+			}
+		}
+#endif
 		++reference_count_;
 	}
 
@@ -309,7 +337,19 @@ protected:
 	 */
 	constexpr bool ref_decr() const noexcept{
 		assert(reference_count_ != 0);
+#ifndef NDEBUG
+		if !consteval {
+			assert(owner_thread_ == std::this_thread::get_id() && "Single-threaded referenced_object released from another thread!");
+		}
+#endif
 		--reference_count_;
+#ifndef NDEBUG
+		if !consteval {
+			if(reference_count_ == 0){
+				owner_thread_ = {};
+			}
+		}
+#endif
 		return reference_count_ == 0;
 	}
 
@@ -317,6 +357,68 @@ protected:
 	template <typename T, typename D>
 	friend struct referenced_ptr;
 };
+
+export template <thread_domain_mask AllowedMask>
+struct referenced_object_on_thread : referenced_object{
+	static constexpr thread_domain_mask allowed_thread_domains = AllowedMask;
+
+	static constexpr void assert_on_allowed_thread() noexcept{
+#ifndef NDEBUG
+		if !consteval {
+			assert((current_thread_domains() & AllowedMask) != 0u &&
+			       "referenced_object_on_thread accessed from a disallowed thread domain!");
+		}
+#endif
+	}
+
+	[[nodiscard]] constexpr referenced_object_on_thread() noexcept{
+		assert_on_allowed_thread();
+	}
+
+	constexpr ~referenced_object_on_thread() noexcept{
+		assert_on_allowed_thread();
+	}
+
+	constexpr referenced_object_on_thread(const referenced_object_on_thread& other) noexcept
+		: referenced_object(other){
+		assert_on_allowed_thread();
+	}
+
+	constexpr referenced_object_on_thread& operator=(const referenced_object_on_thread& other) noexcept{
+		assert_on_allowed_thread();
+		referenced_object::operator=(other);
+		return *this;
+	}
+
+	constexpr referenced_object_on_thread(referenced_object_on_thread&& other) noexcept
+		: referenced_object(std::move(other)){
+		assert_on_allowed_thread();
+	}
+
+	constexpr referenced_object_on_thread& operator=(referenced_object_on_thread&& other) noexcept{
+		assert_on_allowed_thread();
+		referenced_object::operator=(std::move(other));
+		return *this;
+	}
+
+protected:
+	constexpr void ref_incr() const noexcept{
+		assert_on_allowed_thread();
+		referenced_object::ref_incr();
+	}
+
+	constexpr bool ref_decr() const noexcept{
+		assert_on_allowed_thread();
+		return referenced_object::ref_decr();
+	}
+
+	template <typename T, typename D>
+	friend struct referenced_ptr;
+};
+
+export using main_thread_referenced_object = referenced_object_on_thread<thread_domains::main>;
+export using logic_thread_referenced_object = referenced_object_on_thread<thread_domains::logic>;
+export using render_thread_referenced_object = referenced_object_on_thread<thread_domains::render>;
 
 export
 /**
@@ -412,8 +514,8 @@ private:
 
 
 export
-// Copy/move of the counter requires external exclusion and does not publish the
-// pointee. Ordinary increments require an existing owner or protected storage.
+// Non-copyable/non-movable atomic intrusive reference counter.
+// Derive from referenced_value_atomic instead if value copies should start unreferenced.
 struct referenced_object_atomic {
 private:
 	mutable std::atomic<std::size_t> reference_count_{0};
@@ -421,24 +523,10 @@ private:
 public:
 	[[nodiscard]] referenced_object_atomic() = default;
 
-	referenced_object_atomic(const referenced_object_atomic& other) noexcept
-		: reference_count_(other.reference_count_.load(std::memory_order_relaxed)) {
-	}
-
-	referenced_object_atomic& operator=(const referenced_object_atomic& other) noexcept {
-		reference_count_.store(other.reference_count_.load(std::memory_order_relaxed), std::memory_order_release);
-		return *this;
-	}
-
-	referenced_object_atomic(referenced_object_atomic&& other) noexcept
-		: reference_count_(other.reference_count_.exchange(0, std::memory_order_acq_rel)) {
-	}
-
-	referenced_object_atomic& operator=(referenced_object_atomic&& other) noexcept {
-		if(this == &other) return *this;
-		reference_count_.store(other.reference_count_.exchange(0, std::memory_order_acq_rel), std::memory_order_release);
-		return *this;
-	}
+	referenced_object_atomic(const referenced_object_atomic&) = delete;
+	referenced_object_atomic& operator=(const referenced_object_atomic&) = delete;
+	referenced_object_atomic(referenced_object_atomic&&) = delete;
+	referenced_object_atomic& operator=(referenced_object_atomic&&) = delete;
 
 protected:
 	[[nodiscard]] std::size_t ref_count() const noexcept {
@@ -499,6 +587,29 @@ export struct referenced_value_atomic : referenced_object_atomic {
 protected:
     ~referenced_value_atomic() = default;
 };
+
+export template <typename T>
+inline constexpr bool is_atomic_referenced_v =
+	std::derived_from<std::remove_cv_t<T>, referenced_object_atomic> ||
+	std::derived_from<std::remove_cv_t<T>, referenced_object_atomic_lazy> ||
+	std::derived_from<std::remove_cv_t<T>, referenced_value_atomic>;
+
+export template <typename T>
+concept thread_safe_ref_target = is_atomic_referenced_v<T>;
+
+export template <typename T>
+inline constexpr bool is_cross_thread_ref_ptr_v = false;
+
+template <typename T, typename D>
+inline constexpr bool is_cross_thread_ref_ptr_v<referenced_ptr<T, D>> =
+	thread_safe_ref_target<T>;
+
+export template <typename T>
+inline constexpr bool is_cross_thread_immutable_ref_ptr_v = false;
+
+template <typename T, typename D>
+inline constexpr bool is_cross_thread_immutable_ref_ptr_v<referenced_ptr<T, D>> =
+	thread_safe_ref_target<T> && std::is_const_v<T>;
 
 export
 struct [[deprecated]] referenced_object_persistable{

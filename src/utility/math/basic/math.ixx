@@ -183,13 +183,30 @@ export constexpr float inline pi = std::numbers::pi_v<float>;
 
 export
 template <std::floating_point Fp>
-constexpr float inline pi_2_v = std::numbers::pi_v<Fp> * static_cast<Fp>(2);
+constexpr inline Fp pi_v = std::numbers::pi_v<Fp>;
+
 export
 template <std::floating_point Fp>
-constexpr float inline pi_half_v = std::numbers::pi_v<Fp> / static_cast<Fp>(2);
+constexpr inline Fp pi_2_v = std::numbers::pi_v<Fp> * static_cast<Fp>(2);
+export
+template <std::floating_point Fp>
+constexpr inline Fp pi_half_v = std::numbers::pi_v<Fp> / static_cast<Fp>(2);
 
 export constexpr inline float pi_half = pi_half_v<float>;
 export constexpr inline float pi_2 = pi_2_v<float>;
+
+export
+template <std::floating_point Fp>
+constexpr inline Fp e_v = std::numbers::e_v<Fp>;
+export
+template <std::floating_point Fp>
+constexpr inline Fp sqrt2_v = std::numbers::sqrt2_v<Fp>;
+export
+template <std::floating_point Fp>
+constexpr inline Fp sqrt2_inv_v = static_cast<Fp>(1) / std::numbers::sqrt2_v<Fp>;
+export
+template <std::floating_point Fp>
+constexpr inline Fp sqrt3_v = std::numbers::sqrt3_v<Fp>;
 
 
 export constexpr inline float e = std::numbers::e_v<float>;
@@ -275,8 +292,10 @@ export
 template <typename T>
 MATH_ATTR constexpr T copysign(T val, T sgn) noexcept{
 	if consteval{
+		val = abs(val);
 		return math::signbit(sgn) ? -val : val;
 	} else{
+		//TODO requires optimize
 		return std::copysign(val, sgn);
 	}
 }
@@ -324,6 +343,24 @@ MATH_ATTR constexpr T poly_cos_impl(T x2) noexcept {
 }
 
 template <std::floating_point T>
+MATH_ATTR constexpr T taylor_sin_impl(T x2) noexcept {
+	T acc = T(1);
+	for(int k = 12; k >= 1; --k){
+		acc = T(1) - x2 * acc / static_cast<T>(2 * k * (2 * k + 1));
+	}
+	return acc;
+}
+
+template <std::floating_point T>
+MATH_ATTR constexpr T taylor_cos_impl(T x2) noexcept {
+	T acc = T(1);
+	for(int k = 12; k >= 1; --k){
+		acc = T(1) - x2 * acc / static_cast<T>((2 * k - 1) * (2 * k));
+	}
+	return acc;
+}
+
+template <std::floating_point T>
 struct reduce_pi_result {
 	T x_reduced;
 	bool signbit;
@@ -340,6 +377,13 @@ MATH_ATTR constexpr reduce_pi_result<T> reduce_angle_pi(T x) noexcept {
 export
 template <std::floating_point T>
 MATH_ATTR constexpr T sin(T x) noexcept {
+	if constexpr(sizeof(T) > sizeof(float)){
+		if !consteval{
+			return std::sin(x);
+		}
+		auto [x_reduced, sign] = math::reduce_angle_pi(x);
+		return math::conditional_negate(x_reduced, sign) * math::taylor_sin_impl(x_reduced * x_reduced);
+	}
 	auto [x_reduced, sign] = math::reduce_angle_pi(x);
 	T x2 = x_reduced * x_reduced;
 
@@ -349,6 +393,13 @@ MATH_ATTR constexpr T sin(T x) noexcept {
 export
 template <std::floating_point T>
 MATH_ATTR constexpr T cos(T x) noexcept {
+	if constexpr(sizeof(T) > sizeof(float)){
+		if !consteval{
+			return std::cos(x);
+		}
+		auto [x_reduced, sign] = math::reduce_angle_pi(x);
+		return math::conditional_negate(math::taylor_cos_impl(x_reduced * x_reduced), sign);
+	}
 	auto [x_reduced, sign] = math::reduce_angle_pi(x);
 	T x2 = x_reduced * x_reduced;
 
@@ -358,6 +409,17 @@ MATH_ATTR constexpr T cos(T x) noexcept {
 export
 template <std::floating_point T>
 MATH_ATTR constexpr cos_sin_result<T> cos_sin(T x) noexcept {
+	if constexpr(sizeof(T) > sizeof(float)){
+		if !consteval{
+			return {std::cos(x), std::sin(x)};
+		}
+		auto [x_reduced, sign] = math::reduce_angle_pi(x);
+		T x2 = x_reduced * x_reduced;
+		return {
+			math::conditional_negate(math::taylor_cos_impl(x2), sign),
+			math::conditional_negate(x_reduced, sign) * math::taylor_sin_impl(x2)
+		};
+	}
 	auto [x_reduced, sign] = math::reduce_angle_pi(x);
 	T x2 = x_reduced * x_reduced;
 
@@ -374,47 +436,69 @@ MATH_ATTR cos_sin_result<T> cos_sin_exact(const T radians) noexcept{
 	return {std::cos(radians), std::sin(radians)};
 }
 
-export MATH_ATTR constexpr float sin(const float radians, const float scl, const float mag) noexcept{
-	return sin(radians / scl) * mag;
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T sin(const T radians, const T scl, const T mag) noexcept{
+	return math::sin(radians / scl) * mag;
 }
 
 
-export MATH_ATTR constexpr float sin_deg(const float degrees) noexcept{
-	return sin(degrees * deg_to_rad);
-}
-
-export MATH_ATTR constexpr float cos_deg(const float degrees) noexcept{
-	return cos(degrees * deg_to_rad);
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T sin_deg(const T degrees) noexcept{
+	return math::sin(degrees * deg_to_rad_v<T>);
 }
 
 export
-MATH_ATTR constexpr cos_sin_result<float> cos_sin_deg(const float degree) noexcept{
-	return {cos_deg(degree), sin_deg(degree)};
+template <std::floating_point T>
+MATH_ATTR constexpr T cos_deg(const T degrees) noexcept{
+	return math::cos(degrees * deg_to_rad_v<T>);
+}
+
+export
+template <std::floating_point T>
+MATH_ATTR constexpr cos_sin_result<T> cos_sin_deg(const T degree) noexcept{
+	return math::cos_sin(degree * deg_to_rad_v<T>);
 }
 
 /**
  * @return [0, max] within cycle
  */
-export MATH_ATTR constexpr float absin(const float inRad, const float cycle, const float max) noexcept{
-	return (sin(inRad, cycle / pi_2, max) + max) / 2.0f;
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T absin(const T inRad, const T cycle, const T max) noexcept{
+	return (math::sin(inRad, cycle / pi_2_v<T>, max) + max) / static_cast<T>(2);
 }
 
-export MATH_ATTR constexpr float sin_range(const float inRad, const float cycle, const float min,
-                                           const float max) noexcept{
-	const auto sine = absin(inRad, cycle, max - min);
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T sin_range(const T inRad, const T cycle, const T min, const T max) noexcept{
+	const auto sine = math::absin(inRad, cycle, max - min);
 	return min + sine;
 }
 
-export MATH_ATTR constexpr float tan(const float radians) noexcept{
-	return sin(radians) / cos(radians);
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T tan(const T radians) noexcept{
+	if constexpr(sizeof(T) > sizeof(float)){
+		if !consteval{
+			return std::tan(radians);
+		}
+	}
+	const auto cs = math::cos_sin(radians);
+	return cs.sin / cs.cos;
 }
 
-export MATH_ATTR constexpr float tan(const float radians, const float scl, const float mag) noexcept{
-	return sin(radians / scl) / cos(radians / scl) * mag;
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T tan(const T radians, const T scl, const T mag) noexcept{
+	return math::tan(radians / scl) * mag;
 }
 
-export MATH_ATTR constexpr float cos(const float radians, const float scl, const float mag) noexcept{
-	return cos(radians / scl) * mag;
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T cos(const T radians, const T scl, const T mag) noexcept{
+	return math::cos(radians / scl) * mag;
 }
 
 
@@ -451,6 +535,7 @@ export
 template <std::floating_point T>
 MATH_ATTR constexpr T uniform_rad(T rad) noexcept{
 	if consteval{
+		//TODO need optimize
 		while(rad >= std::numbers::pi_v<T>){
 			rad -= pi_2_v<T>;
 		}
@@ -459,21 +544,50 @@ MATH_ATTR constexpr T uniform_rad(T rad) noexcept{
 		}
 		return rad;
 	} else{
-		return std::remainder(rad, pi_2_v<T>);
+		constexpr T pi = std::numbers::pi_v<T>;
+		constexpr T two_pi = pi_2_v<T>;
+		if(rad >= -pi && rad <= pi){
+			return rad;
+		}
+		if(rad > pi && rad < pi + two_pi){
+			return rad - two_pi;
+		}
+		if(rad < -pi && rad > -(pi + two_pi)){
+			return rad + two_pi;
+		}
+		return std::remainder(rad, two_pi);
 	}
 }
 
 export
 template <std::floating_point T>
-MATH_ATTR constexpr T angle_distance(const T from, const T to){
+MATH_ATTR constexpr T angle_distance(const T from, const T to) noexcept{
 	return angles::uniform_rad<T>(to - from);
 }
 
 export
 template <std::floating_point T>
-MATH_ATTR constexpr T angle_distance_abs(const T from, const T to){
+MATH_ATTR constexpr T angle_distance_abs(const T from, const T to) noexcept{
 	return abs(angles::uniform_rad<T>(to - from));
 }
+}
+
+/** Wraps the given angle in radians to the half-open interval (-pi, pi]. */
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T wrap_angle_rad(T angle) noexcept{
+	angle = angles::uniform_rad<T>(angle);
+	if(angle <= -std::numbers::pi_v<T>){
+		angle += pi_2_v<T>;
+	}
+	return angle;
+}
+
+/** Returns true if target_angle lies within +/-half_arc of facing_angle (in radians). */
+export
+template <std::floating_point T>
+MATH_ATTR constexpr bool within_sector_arc(const T target_angle, const T facing_angle, const T half_arc) noexcept{
+	return angles::angle_distance_abs<T>(facing_angle, target_angle) <= half_arc;
 }
 
 
@@ -542,27 +656,33 @@ export MATH_ATTR constexpr double atn(const double i) noexcept{
 export
 template <std::floating_point T>
 MATH_ATTR constexpr T atan2(const T y, T x) noexcept{
+	if constexpr(sizeof(T) > sizeof(float)){
+		if !consteval{
+			return std::atan2(y, x);
+		}
+	}
+
 	T n = y / x;
 
 	if(math::isnan(n)) [[unlikely]] {
-		n = y == x ? static_cast<T>(1.0f) : static_cast<T>(-1.0f); // if both y and x are infinite, n would be NaN
+		n = y == x ? T{1} : T{-1}; // if both y and x are infinite, n would be NaN
 	} else if(math::isinf(n)) [[unlikely]] {
-		x = static_cast<T>(0.0f); // if n is infinite, y is infinitely larger than x.
+		x = T{0}; // if n is infinite, y is infinitely larger than x.
 	}
 
 
-	if(x > 0.0f){
+	if(x > T{0}){
 		return static_cast<T>(math::atn(n));
 	}
-	if(x < 0.0f){
-		return y >= 0
+	if(x < T{0}){
+		return y >= T{0}
 			       ? static_cast<T>(math::atn(n)) + std::numbers::pi_v<T>
 			       : static_cast<T>(math::atn(n)) - std::numbers::pi_v<T>;
 	}
-	if(y > 0.0f){
+	if(y > T{0}){
 		return x + pi_half_v<T>;
 	}
-	if(y < 0.0f){
+	if(y < T{0}){
 		return x - pi_half_v<T>;
 	}
 
@@ -1052,23 +1172,31 @@ MATH_ATTR constexpr T floorLEqual(const float value) noexcept{
 
 export
 template <arithmetic T>
-MATH_ATTR constexpr T trunc(T value, T step) noexcept{
-	if(step == 0) [[unlikely]] return value;
-
+MATH_ATTR constexpr T trunc(T value) noexcept{
 	if constexpr(std::floating_point<T>){
-		return std::trunc(value / step) * step;
+		if consteval{
+			if(math::isnan(value)) return value;
+			constexpr T max_safe_int = static_cast<T>(9007199254740991LL);
+			if(value >= max_safe_int || value <= -max_safe_int){
+				return value;
+			}
+			return static_cast<T>(static_cast<std::int64_t>(value));
+		}
+		return std::trunc(value);
 	} else{
-		return (value / step) * step;
+		return value;
 	}
 }
 
 export
 template <arithmetic T>
-MATH_ATTR constexpr T trunc(T value) noexcept{
+MATH_ATTR constexpr T trunc(T value, T step) noexcept{
+	if(step == 0) [[unlikely]] return value;
+
 	if constexpr(std::floating_point<T>){
-		return std::trunc(value);
+		return math::trunc(value / step) * step;
 	} else{
-		return value;
+		return (value / step) * step;
 	}
 }
 
@@ -1088,10 +1216,18 @@ MATH_ATTR constexpr T frac(T value) noexcept{
  * -(2^14) to (Float.MAX_VALUE - 2^14).
  */
 export
-template <typename T = int>
-MATH_ATTR constexpr T ceil(const float value) noexcept{
+template <typename T = int, std::floating_point Fp>
+MATH_ATTR constexpr T ceil(const Fp value) noexcept{
 	if consteval{
-		return BIG_ENOUGH_INT - static_cast<T>(BIG_ENOUGH_FLOOR - value);
+		if constexpr(std::floating_point<T>){
+			if(math::isnan(value)) return static_cast<T>(value);
+		}
+		constexpr Fp max_safe_int = static_cast<Fp>(9007199254740991LL);
+		if(value >= max_safe_int || value <= -max_safe_int){
+			return static_cast<T>(value);
+		}
+		const Fp truncated = static_cast<Fp>(static_cast<std::int64_t>(value));
+		return static_cast<T>(truncated < value ? truncated + Fp{1} : truncated);
 	} else{
 		return static_cast<T>(std::ceil(value));
 	}
@@ -1101,9 +1237,31 @@ export
 template <std::integral T, typename T0>
 MATH_ATTR constexpr T round(const T0 value) noexcept{
 	if constexpr(std::floating_point<T0>){
-		return static_cast<T>(std::lround(value));
+		if consteval{
+			return static_cast<T>(value + math::copysign(static_cast<T0>(0.5), value));
+		}
+		if constexpr(sizeof(T) > sizeof(long)){
+			return static_cast<T>(std::llround(value));
+		} else{
+			return static_cast<T>(std::lround(value));
+		}
 	} else{
 		return static_cast<T>(value);
+	}
+}
+
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T round(const T value) noexcept{
+	if consteval{
+		if(math::isnan(value)) return value;
+		constexpr T max_safe_int = static_cast<T>(9007199254740991LL);
+		if(value >= max_safe_int || value <= -max_safe_int){
+			return value;
+		}
+		return static_cast<T>(static_cast<std::int64_t>(value + math::copysign(static_cast<T>(0.5), value)));
+	} else{
+		return std::round(value);
 	}
 }
 
@@ -1112,14 +1270,14 @@ export MATH_ATTR constexpr auto floor(const std::integral auto value, const std:
 }
 
 export
-template <std::integral T = int>
-MATH_ATTR constexpr T floor(const float value, const T step) noexcept{
-	return static_cast<T>(value / static_cast<float>(step)) * step;
+template <std::integral T = int, std::floating_point Fp>
+MATH_ATTR constexpr T floor(const Fp value, const T step) noexcept{
+	return static_cast<T>(value / static_cast<Fp>(step)) * step;
 }
 
 export
-template <std::integral T = int>
-MATH_ATTR constexpr T floor_to_integral(const float value) noexcept{
+template <std::integral T = int, std::floating_point Fp>
+MATH_ATTR constexpr T floor_to_integral(const Fp value) noexcept{
 	return static_cast<T>(value);
 }
 
@@ -1154,15 +1312,15 @@ constexpr FloatType floor(FloatType x) {
 
 export
 template <mo_yanxi::arithmetic T>
-MATH_ATTR T round(const T num, const T step){
+MATH_ATTR constexpr T round(const T num, const T step) noexcept{
 	if(step == 0){
 		return num;
 	}
 	if constexpr(std::floating_point<T>){
-		return static_cast<T>(std::round(num / step) * step);
+		return math::round(num / step) * step;
 	} else{
-		return static_cast<T>(std::lround(
-			std::round(static_cast<double>(num) / static_cast<double>(step)) * static_cast<double>(step)));
+		return math::round<T>(
+			math::round(static_cast<double>(num) / static_cast<double>(step)) * static_cast<double>(step));
 	}
 }
 
@@ -1187,6 +1345,12 @@ MATH_ATTR constexpr T mod(const T x, const T n) noexcept{
 	} else{
 		return x % n;
 	}
+}
+
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T fmod(const T x, const T n) noexcept{
+	return math::mod(x, n);
 }
 
 export
@@ -1229,10 +1393,30 @@ MATH_ATTR constexpr float lerp_span(const std::array<T, size>& values, float tim
 	return math::lerp(values[cur], values[next], mod);
 }
 
+/** Hermite smoothstep clamped to [0, 1]: t*t*(3 - 2*t). */
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T smoothstep(const T x) noexcept{
+	const T t = math::clamp<T>(x, T{0}, T{1});
+	return t * t * (T{3} - T{2} * t);
+}
+
+/** GLSL-style Hermite smoothstep supporting both ascending and descending edges. */
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T smoothstep(const T edge0, const T edge1, const T x) noexcept{
+	const T span = edge1 - edge0;
+	if(span == T{0}) [[unlikely]] {
+		return x >= edge1 ? T{1} : T{0};
+	}
+	return math::smoothstep<T>((x - edge0) / span);
+}
+
 export
 /** @return the input 0-1 value scaled to 0-1-0. */
-MATH_ATTR constexpr float slope(const float fin) noexcept{
-	return 1.0f - abs(fin - 0.5f) * 2.0f;
+template <std::floating_point T>
+MATH_ATTR constexpr T slope(const T fin) noexcept{
+	return T{1} - abs(fin - static_cast<T>(0.5)) * T{2};
 }
 
 /**Converts a 0-1 value to 0-1 when it is in [offset, 1].*/
@@ -1261,25 +1445,31 @@ MATH_ATTR constexpr Fp curve(const Fp f, const Fp from, const Fp to) noexcept{
 }
 
 /** Transforms a 0-1 value to a value with a 0.5 plateau in the middle. When margin = 0.5, this method doesn't do anything. */
-export MATH_ATTR constexpr float curve_margin(const float f, const float marginLeft, const float marginRight) noexcept{
-	if(f < marginLeft) return f / marginLeft * 0.5f;
-	if(f > 1.0f - marginRight) return (f - 1.0f + marginRight) / marginRight * 0.5f + 0.5f;
-	return 0.5f;
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T curve_margin(const T f, const T marginLeft, const T marginRight) noexcept{
+	if(f < marginLeft) return f / marginLeft * static_cast<T>(0.5);
+	if(f > T{1} - marginRight) return (f - T{1} + marginRight) / marginRight * static_cast<T>(0.5) + static_cast<T>(0.5);
+	return static_cast<T>(0.5);
 }
 
 
 /** Transforms a 0-1 value to a value with a 0.5 plateau in the middle. When margin = 0.5, this method doesn't do anything. */
-export MATH_ATTR constexpr float curve_margin(const float f, const float margin) noexcept{
-	return curve_margin(f, margin, margin);
+export
+template <std::floating_point T>
+MATH_ATTR constexpr T curve_margin(const T f, const T margin) noexcept{
+	return math::curve_margin(f, margin, margin);
 }
 
 export
 template <typename T>
 MATH_ATTR constexpr T dst(const T x1, const T y1) noexcept{
-	if consteval{
-		return static_cast<T>(math::sqrt<double>(x1 * x1 + y1 * y1));
+	if constexpr(std::floating_point<T>){
+		return math::sqrt(x1 * x1 + y1 * y1);
 	} else{
-		return static_cast<T>(std::hypot(x1, y1));
+		const auto fx = static_cast<double>(x1);
+		const auto fy = static_cast<double>(y1);
+		return static_cast<T>(math::sqrt(fx * fx + fy * fy));
 	}
 }
 
@@ -1298,8 +1488,8 @@ MATH_ATTR constexpr T dst(const T x1, const T y1, const T x2, const T y2) noexce
 export
 template <typename T>
 MATH_ATTR constexpr T dst2(const T x1, const T y1, const T x2, const T y2) noexcept{
-	const float xd = math::dst_safe(x1, x2);
-	const float yd = math::dst_safe(y1, y2);
+	const auto xd = math::dst_safe(x1, x2);
+	const auto yd = math::dst_safe(y1, y2);
 	return xd * xd + yd * yd;
 }
 
